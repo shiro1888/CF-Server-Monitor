@@ -9,18 +9,23 @@ on:
     - cron: "0 3 * * *" # daily 03:00 UTC, same slot as the legacy auto-update job
   workflow_dispatch:
 
+concurrency:
+  group: sync-cf-server-monitor
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event.repository.fork }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Take upstream tree, keep fork-only workflows
+      - name: Sync upstream tree cleanly while keeping fork config & workflows
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -29,15 +34,13 @@ jobs:
           git config user.email "4444023+cfsm-sync-bot@users.noreply.github.com"
           git remote add upstream https://github.com/huilang-me/CF-Server-Monitor.git
           git fetch upstream main
-          git checkout upstream/main -- .
-          git checkout HEAD -- .github/workflows/deploy.yml
-          git checkout HEAD -- wrangler.toml .github/workflows/sync-upstream.yml
-          rm -f .github/workflows/sync.yml .github/workflows/deploy-github-page.yml
-          git add -A
+          git read-tree --reset -u upstream/main
+          git rm -rfq --ignore-unmatch .github/workflows
+          git checkout HEAD -- wrangler.toml .github/workflows
           if git diff --cached --quiet; then
             echo "No upstream changes to sync"
           else
-            git commit -m "sync: upstream CF-Server-Monitor $(date -u +%Y-%m-%d)"
+            git commit -m "sync: upstream CF-Server-Monitor $(date -u +%F)"
             git push origin main
             if ! git diff --quiet "$BEFORE" HEAD -- ':!*.md' ':!.gitignore' ':!LICENSE'; then
               gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main
